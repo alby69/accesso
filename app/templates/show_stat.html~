@@ -1,0 +1,57 @@
+{% extends "layout.html" %}
+
+{% block body %}
+	<!-- <meta http-equiv="refresh" content="5"/> -->
+	{% if session.logged_in %}
+		{% for filtro in filtri %}
+			<b>{{ filtro.utente_p }}</b> ({{ filtro.badge_p }})<br>
+			Data: {{ filtro.data_p }}<br>
+			Recupero     : {{ filtro.recupero_p }}<br>
+			Straordinario: {{ filtro.straordinario_p }}<br>
+			Permesso: {{ filtro.permesso_p }}<br>
+			Errore: {{ filtro.errore_p }}<br>
+			{% if filtro.straordinario_p > filtro.recupero_p %}
+				Straordinario_tot:
+			{% else %}
+				Recupero_tot:
+			{% endif %}
+				{{ filtro.straordinario_p - filtro.recupero_p }}<br>
+		{% endfor %}
+
+		{% if logs %}		
+			<hr>
+			<ul class=utenti>
+			<table border='1' cellpadding='2' align='center'>
+			<tr>
+				<th>Data</th>
+				<th>Verso</th>
+				<th>Straordinario</th>
+				<th>Recupero</th>
+				<th>Permesso</th>
+				<th>Errore</th>				
+			</tr>
+			{% for log in logs %}
+				<tr>
+				<td>{{ log.timestamp }}</td>
+				<td>{{ log.verso }}</td>
+				<td>{{ log.straordinario }}</td>
+				<td>{{ log.recupero }}</td>
+				<td>{{ log.permesso }}</td>
+				<td>{{ log.errore }}</td>
+				</tr>
+			{% endfor %}
+			</table>
+			</ul>
+
+		{% else %}
+			<i>Non sono presenti persone</i><br>
+		{% endif %}
+
+	{% else %}
+		Non sei autorizzato
+	{% endif %}
+
+
+
+{% endblock %}
+

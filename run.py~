@@ -1,0 +1,10 @@
+#!./venv/bin/python
+from app import app
+#from flask.ext.script import Manager
+
+app.run(app.config['HOST'], debug = app.config['DEBUG'])
+
+#manager = Manager(app)
+
+#if __name__ == "__main__":
+#    manager.run()

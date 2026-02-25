@@ -1,0 +1,40 @@
+{% extends "layout.html" %}
+
+{% block body %}
+	<meta http-equiv="refresh" content="60"/>
+		{% for filtro in filtri %}
+			Data: {{ filtro.data_p }}<br>
+			Ora: {{ filtro.ora_p }}<br>
+		{% endfor %}
+		<div class=center><i>Rilevate <b>{{ logs|length }}</b> pesate</i><br></div>
+		{% if logs %}		
+			<hr>
+			<ul class=utenti>
+			<table border='1' cellpadding='2' align='center'>
+			<tr>
+				<!--# data,ora,ordine,targa,verso,autista -->
+				<th>Ordine</th>
+				<th>Verso</th>
+				<th>Targa</th>
+				<th>Ora</th>
+				<th>Autista</th>
+			</tr>
+			{% for log in logs %}
+				<tr>
+					<td><h2>{{ log.ordine }}</h2></td>
+					<td>{{ log.verso }}</td>
+					<td>{{ log.targa }}</td>
+					<td>{{ log.ora }}</td>
+					<td>{{ log.autista }}</td>
+				</tr>
+			{% endfor %}
+			</table>
+			</ul>
+			<hr>
+
+		{% else %}
+			<i>Non sono presenti automezzi</i><br>
+		{% endif %}
+
+{% endblock %}
+

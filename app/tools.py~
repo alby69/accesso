@@ -1,0 +1,700 @@
+#!flask/bin/python
+import os
+import csv
+import sqlite3
+import smtplib
+import imaplib
+from flask import Flask, g, flash
+from datetime import datetime,timedelta
+from operator import itemgetter
+from app import app, db
+from models import Log
+
+def init_db(filename='schema.sql'):
+	with closing(connect_db()) as db:
+		with app.open_resource(filename, mode='r') as f:
+			db.cursor().executescript(f.read())
+		db.commit()
+
+
+def connect_db():
+	#con = sqlite3.connect(app.config['SQLALCHEMY_DATABASE_URI'])
+	con = sqlite3.connect('./app.db')
+	con.row_factory = sqlite3.Row
+	return con
+
+
+def convert_to_logs_db(tipo_f,tmp_logs):
+	logs = []
+	if tipo_f == 'PESO':	
+		# campi_peso: data,ingresso,uscita,ordine,motrice,rimorchio,autista,netto
+		for tmp_log in tmp_logs:
+			# campi_log: 'tipo_log','data','ora','ordine','autista','targa','tipo_targa','verso','peso'
+			tmp_diz = {}
+			tmp_diz['tipo_log']=tipo_f
+			tmp_diz['data']=tmp_log['data']
+			tmp_diz['ora']=tmp_log['ingresso']
+			tmp_diz['ordine']=tmp_log['ordine']
+			tmp_diz['autista']=tmp_log['autista']
+			tmp_diz['targa']=tmp_log['motrice']
+			tmp_diz['tipo_targa']='M' # M:Motrice, R:Rimorchio
+			tmp_diz['verso']='I' # I: Ingresso, U:Uscita
+			tmp_diz['peso']=tmp_log['netto']
+			logs.append(tmp_diz)
+
+			tmp_diz = {}
+			tmp_diz['tipo_log']=tipo_f
+			tmp_diz['data']=tmp_log['data']
+			tmp_diz['ora']=tmp_log['uscita']
+			tmp_diz['ordine']=tmp_log['ordine']
+			tmp_diz['autista']=tmp_log['autista']
+			tmp_diz['targa']=tmp_log['motrice']
+			tmp_diz['tipo_targa']='M' # M:Motrice, R:Rimorchio
+			tmp_diz['verso']='U' # I: Ingresso, U:Uscita
+			tmp_diz['peso']=tmp_log['netto']
+			logs.append(tmp_diz)
+
+	return logs
+
+def select_logs_db(filtri):
+	# campi: 'tipo_log','data','ora','ordine','autista','targa','tipo_targa','verso','peso'
+	logs = []
+	data = filtri[0]['data_scelta_inizio_p']
+	tipo_log = filtri[0]['tipo_f']
+	
+	query_txt = 'tipo_log'+'='+tipo_log+','+'data'+'='+data
+ 	logs = Log.query.filter_by(query_txt)
+	
+	return logs
+
+def update_logs_db(logs):
+	#tab. Log: 	id,tipo_log,data,ora,ordine,autista,targa,tipo_targa,verso,peso
+	
+	c_log = ['tipo_log','data','ora','ordine','autista','targa','tipo_targa','verso','peso']
+	nuovi_rec = 0
+	for log in logs:
+		query_txt = ''
+		for c in c_log:
+			query_txt += c+'='+log[c]+','
+ 		p = Log.query.filter_by(query_txt[:-1]).first()
+		if not p:
+			l = Log(query_txt)
+			db.session.add(l)
+			nuovi_rec += 1
+
+	db.session.commit()
+
+	if nuovi_rec:
+		flash('Inseriti '+str(nuovi_rec)+' nuovi logs...')
+
+def stat_db(filtri):
+
+	diz = filtri[0]
+	data_filtro = datetime.strptime(diz['data_p'],'%Y-%m-%d')
+	inizio_mese = data_filtro.replace(day=1)
+	fine_mese = inizio_mese.replace(month=data_filtro.month+1) - timedelta(days=1)
+	if diz['badge_p']:
+		logs = Log.query.join(User).filter(User.badge==int(diz['badge_p']), Log.timestamp.between(inizio_mese,fine_mese)).order_by(Log.timestamp,Log.verso).all()
+	else:
+		logs = Log.query.join(User).filter(Log.timestamp.between(inizio_mese,fine_mese)).order_by(Log.timestamp,Log.verso).all()
+	return logs
+
+
+def select_db(filtri):
+
+	diz = filtri[0]
+	timestamp = make_timestamp(diz['data_p'],diz['ora_p'])
+	timestamp_inizio = make_timestamp(diz['data_p'],'00:00') # creo inizio del giorno
+	#print timestamp_inizio
+	
+	if diz['sede_p'] == '':
+		logs = Log.query.join(User).filter(Log.timestamp.between(timestamp_inizio,timestamp)).order_by(Log.sede,User.surname,Log.timestamp.desc(),Log.verso).all()
+	else:
+		logs = Log.query.join(User).filter(Log.sede==diz['sede_p'], Log.timestamp.between(timestamp_inizio,timestamp)).order_by(Log.sede,User.surname,Log.timestamp.desc(),Log.verso).all()
+
+	return logs
+
+def modification_date(path,filename):
+	# data e ora di modifica di un file
+    t = os.path.getmtime(path+os.sep+filename)
+    return datetime.fromtimestamp(t)
+
+"""
+def csv_read(path, filename, sep=',', mode='rb'):
+    f_input = open(path+os.sep+filename, mode)
+    csvreader = csv.DictReader(f_input, delimiter=sep)
+    nomi = csvreader.fieldnames
+    #print 'csv_read: ',nomi
+    #nomi.sort()		
+    list_rows = []
+
+    for row in csvreader:
+        list_rows.append(row)
+
+    nomi.sort()
+    f_input.close()    
+    return nomi, list_rows
+"""
+def csv_read(path, filename, sep=',', mode='rb'):
+    f_input = open(path+os.sep+filename, mode)
+    csvreader = csv.DictReader(f_input, delimiter=sep)
+    nomi = csvreader.fieldnames
+    print 'csv_read: ',filename,type(csvreader)
+    #nomi.sort()		
+    list_rows = csvreader
+
+
+    nomi.sort()
+    f_input.close()    
+    return nomi, list_rows
+
+def filtro_data(data_p = datetime.now().strftime("%d/%m/%y"),data_scelta_inizio_p='',data_scelta_fine_p=''):
+	#if oggi == '':
+	#	oggi = 
+	#else:
+	#oggi = datetime.strptime(oggi, "%d/%m/%y")
+	#if data_scelta_inizio_p <> '':
+	#	data_scelta_inizio_p = datetime.strptime(data_scelta_inizio_p, "%Y-%m-%d")
+	#	data_scelta_inizio_p = data_scelta_inizio_p.strftime("%d/%m/%y")
+
+	#data_p = oggi.strftime("%d/%m/%y")
+	ora_p = datetime.now().strftime("%H:%M")
+	filtri = []
+	filtri.append(dict(data_p=data_p,ora_p=ora_p,data_scelta_inizio_p=data_scelta_inizio_p,data_scelta_fine_p=data_scelta_fine_p))
+	return filtri
+
+def dict_to_table(campi,logs):
+
+	length = len(logs)
+	items = ['<table style="width:300px">', '<tr>']
+
+	for k in campi:
+	    items.append('<td>%s</td>' % k)
+	items.append('</tr>')
+
+	for i in range(length):
+	    items.append('<tr>')
+	    for k in campi:
+	        items.append('<td>%s</td>' % logs[i][k])
+	    items.append('</tr>')
+
+	items.append('</table>')
+
+	return '\n'.join(items)
+
+def cerca_diz(dicts,key,value):
+    ris = {}
+    indice = 0
+    tmp_indice = 0
+    #print 'DENTRO CERCA DIZ',key,value
+    if dicts:     
+      for item in dicts:
+        tmp_indice += 1
+        if item[key] == value:
+          ris = item
+          indice = tmp_indice			
+      #ris = (item for item in dicts if item[key] == value).next()
+    return ris,indice
+
+def filtra_diz(dicts,filtro):
+    ris = {}
+    indice = 0
+    tmp_indice = 0
+    if dicts:     
+      for item in dicts:
+        tmp_indice += 1
+        nr_trovati = 0
+        for k in filtro.keys():		
+          if item[k] == filtro[k]:
+			nr_trovati += 1
+        if nr_trovati == len(filtro):
+          ris = item
+          indice = tmp_indice
+          return ris,indice			
+      #ris = (item for item in dicts if item[key] == value).next()
+    return ris,indice
+
+def cerca_targa_simile(dicts,key,value):
+    # Se trova targa simile o uguale NON LA PRENDE
+    ris = {}
+    if dicts:     
+      for item in dicts:
+        if not confronta_targa(value,item[key]):
+          ris = item
+          break
+    #ris = (item for item in dicts if item[key] == value).next()
+    return ris
+
+def match_diz(list_diz_a,list_diz_b):
+	for diz_a in list_diz_a:
+		for diz_b in list_diz_b:
+			print 'DIZ_A',diz_a
+			print 'DIZ_B',diz_b
+			for key, value in diz_a.viewitems() & diz_b.viewitems():
+				#print key,value
+				pass
+
+def confronta_targa(targa_a,targa_b):
+	ok = 0
+	ris = False
+	if len(targa_a) == len(targa_b):
+		len_targa = len(targa_a)
+		for i in range(len_targa):
+			if targa_a[i] == targa_b[i]:
+				ok += 1
+				#print targa_a[i],targa_b[i]
+		if ok >= len_targa-1: ris = True
+
+	return ris
+
+
+
+def carica_match(logs_tele,logs_peso):
+	logs_match = []
+	ls_ordini = []
+	ls_targhe = []
+	intervallo = 10
+	id_tele_pesati = []
+	logs_tele_non_pesati = []
+
+	for line_peso in logs_peso:
+		# MATCH: data,ordine,targa_motrice,targa_rimorchio,Ingresso_Peso,Uscita_Peso,Ingresso_TELE,Uscita_TELE
+		# PESO: data,ordine,autista,motrice,rimorchio,ingresso,uscita,peso,netto
+
+		diz_tmp = {'data':'','ordine':'','motrice':'','rimorchio':'','Ingresso_TELE':'','Uscita_TELE':'','Ingresso_PESO':'','Uscita_PESO':''}
+
+		diz_tmp['data'] = line_peso['data']
+		diz_tmp['ordine'] = line_peso['ordine']
+		diz_tmp['Ingresso_PESO'] = line_peso['ingresso']
+		diz_tmp['Uscita_PESO'] = line_peso['uscita']
+		diz_tmp['motrice'] = line_peso['motrice']
+		diz_tmp['rimorchio'] = line_peso['rimorchio']
+
+		id_tele = 0
+		
+		# creo elenco targhe pesate in ls_targhe
+		if line_peso['motrice'] <> '' and (line_peso['motrice'] not in ls_targhe): ls_targhe.append(line_peso['motrice'])
+		if line_peso['rimorchio'] <> '' and (line_peso['rimorchio'] not in ls_targhe): ls_targhe.append(line_peso['rimorchio'])
+	
+		for line_tele in logs_tele:
+			ris = False
+			id_tele += 1
+			if line_tele['targa'] in [line_peso['motrice'],line_peso['rimorchio']]:
+				id_tele_pesati.append(id_tele-1)
+				verso = ''
+				if line_tele['ingresso'] <> '' and line_peso['ingresso'] <> '': verso = 'ingresso'
+				if line_tele['uscita'] <> '' and line_peso['uscita'] <> '': verso = 'uscita'
+				if verso <> '':
+					if line_peso[verso] <> '':
+						t = datetime.strptime(line_peso[verso],'%H:%M:%S')
+						t_start = t - timedelta(minutes=intervallo)
+						t_end = t + timedelta(minutes=intervallo)				
+						ris = time_inrange(line_tele[verso],t_start.strftime('%H:%M:%S'),t_end.strftime('%H:%M:%S'))
+
+						if ris:
+							#print 'SONO IN CARICA MATCH 2',line_tele['targa'],line_tele['ingresso'],line_tele['uscita']
+							if line_tele['ingresso'] <> '' and diz_tmp['Ingresso_TELE'] == '':
+								diz_tmp['Ingresso_TELE'] = line_tele['ingresso']
+								logs_match.append(diz_tmp)
+
+							if line_tele['uscita'] <> '' and diz_tmp['Uscita_TELE'] == '':
+								diz_tmp['Uscita_TELE'] = line_tele['uscita']
+								logs_match.append(diz_tmp)
+
+		# estraggo i tele non presenti nelle pesate
+		logs_tele_non_pesati = []
+		for i in range(len(logs_tele)):
+			if i not in id_tele_pesati:
+
+				# elimino le targhe tele simili (rilevazioni errate) alle ls_targhe pesate
+				ris = False
+				targa_a = logs_tele[i]['targa']
+				for targa_b in ls_targhe:					
+					ris = confronta_targa(targa_a,targa_b)
+					if ris:
+						#print 'TARGA SIMILE',targa_a,targa_b
+						break
+
+				if ris == False:
+					diz_tmp = {'data':'','ordine':'','motrice':'','rimorchio':'','Ingresso_TELE':'','Uscita_TELE':'','Ingresso_PESO':'','Uscita_PESO':''}
+					diz_tmp['data'] = logs_tele[i]['data']
+					diz_tmp['ordine'] = ''
+					diz_tmp['Ingresso_PESO'] = ''
+					diz_tmp['Uscita_PESO'] = ''
+					diz_tmp['Ingresso_TELE'] = logs_tele[i]['ingresso']
+					diz_tmp['Uscita_TELE'] = logs_tele[i]['uscita']
+					if logs_tele[i]['tipo'] == 'MOTRICE': diz_tmp['motrice'] = logs_tele[i]['targa']
+					if logs_tele[i]['tipo'] == 'RIMORCHIO': diz_tmp['rimorchio'] = logs_tele[i]['targa']
+
+					logs_tele_non_pesati.append(diz_tmp)
+					
+
+
+	#for log in logs_tele_non_pesati:
+	#	print 'NON PESATI',log
+	
+	new_logs_match = []	
+	for log in logs_match:
+		if log['ordine'] not in ls_ordini:
+			new_logs_match.append(log)
+			ls_ordini.append(log['ordine'])
+		else:
+			pass
+
+	logs_match = new_logs_match
+	logs_match,logs_nomatch = filtra_notele(logs_match,logs_tele_non_pesati)
+
+	#logs_non_pesati = filtro_non_pesati(logs_match,logs_tele_non_pesati)
+
+	#logs_nomatch = []		
+	logs_match = sorted(logs_match, key=itemgetter('data','Ingresso_TELE'))
+
+	#logs_nomatch = filtra_errori(list_targhe,logs_nomatch)
+
+	return logs_match,logs_nomatch
+
+
+def carica_mezzi(filtri,lines,sort_fields=['data','ora']):
+	data_p = filtri[0]['data_p']
+	tmp_logs = []
+
+	for line in lines:
+		line = line.replace('\r','')
+		line = line.replace('\n','')
+		if len(line) > 1:
+			targa_motrice,targa_rimorchio,autista,data,ora = line.split(';')
+			#print targa_motrice,targa_rimorchio,autista,data,ora        
+			tmp_logs.append(dict(targa_motrice=targa_motrice,
+							targa_rimorchio=targa_rimorchio,
+							autista=autista,
+							data=data,
+							ora=ora.strip()))
+
+	tmp_logs = sorted(tmp_logs, key=itemgetter(sort_fields[0],sort_fields[1]))
+	return tmp_logs
+
+def carica_peso(filtri,lines,sort_fields=['data','ingresso']):
+	data_scelta_inizio_p = filtri[0]['data_scelta_inizio_p']
+	data_scelta_fine_p = filtri[0]['data_scelta_fine_p']
+	tmp_logs = []		
+	for line in lines:
+		line = line.replace('\n','')
+		if len(line) > 1:
+			#30/07/15; 7.26.36;TARA;15ORD08472;CR 640 SJ;XA 720 CB;CATANZARO A.
+			#data,ora,fase,ordine,targa_motrice,targa_rimorchio,autista,peso = line[:-1].split(';') # line[:-1] per togliere il CR
+			parts = line[:-1].split(';')
+			peso = ''
+			data = parts[0]
+			ora_o,ora_m,ora_s = parts[1].split('.')
+			ora = '%02d:%02d:%02d' % (int(ora_o),int(ora_m),int(ora_s))
+			fase = parts[2]
+			ordine = parts[3]
+			motrice = parts[4].replace(' ','')
+			rimorchio = parts[5].replace(' ','')
+			autista = parts[6]
+			if len(parts) > 7: peso = parts[7]
+
+			ora_tara = ora_lordo = ''
+			if fase == 'TARA': ora_tara = ora
+			if fase == 'LORDO': ora_lordo = ora
+
+			if date_inrange(data.strip(),data_scelta_inizio_p,data_scelta_fine_p):			
+			#if data.strip() == data_scelta_inizio_p:
+				#print data,ora_tara,ora_lordo,ordine,targa_motrice,targa_rimorchio,autista
+				tmp_logs.append(dict(data=data,
+							ingresso=ora_tara,
+							uscita=ora_lordo,
+							ordine=ordine,
+							motrice=motrice,
+							rimorchio=rimorchio,
+							autista=autista,
+							netto=peso))
+				
+	tmp_logs = filtra_peso(tmp_logs)
+	tmp_logs = sorted(tmp_logs, key=itemgetter(sort_fields[0],sort_fields[1]))
+
+	return tmp_logs
+
+def carica_badge(filtri,lines,sort_fields=['data','ora']):
+	data_scelta_inizio_p = filtri[0]['data_scelta_inizio_p']
+	data_scelta_fine_p = filtri[0]['data_scelta_fine_p']
+	tmp_logs = []
+	curr_rec = ''		
+	for line in lines:
+		line = line.replace('\n','')
+		if len(line) > 1:
+        	# 27/07/2015;10:49:39;Autobotti;6;Tipo_Varco;Nome_Varco;Codice
+			data,ora,nome,cognome,tipo,varco,codice = line[:-1].split(';')			
+			data = datetime.strptime(data, "%d/%m/%Y")
+			data = data.strftime('%d/%m/%y')
+			if date_inrange(data.strip(),data_scelta_inizio_p,data_scelta_fine_p) and tipo not in ['Ingresso Autobotti','Uscita Autobotti']:	
+			#if data.strip() == data_scelta_inizio_p and tipo not in ['Ingresso Autobotti','Uscita Autobotti']:
+				if curr_rec == '' or curr_rec <> line:
+					#print line
+					tmp_logs.append(dict(data=data.strip(),
+								ora=ora.strip(),
+								nome=nome.strip(),
+								cognome=cognome.strip(),
+								tipo=tipo,
+								varco=varco,
+								codice=codice))
+					curr_rec = line			
+	tmp_logs = sorted(tmp_logs, key=itemgetter(sort_fields[0],sort_fields[1]))
+	
+	return tmp_logs
+
+def carica_tele(filtri,lines,sort_fields=['data','targa']):
+	data_scelta_inizio_p = filtri[0]['data_scelta_inizio_p']
+	data_scelta_fine_p = filtri[0]['data_scelta_fine_p']
+	tmp_logs = []		
+	for line in lines:
+	  	if line <> '':
+        	# 27/07/2015;10:49:39.587;Ipem_1.Uscita_autobotti.Retro;AA30568;ITA;MOTRICE
+			data,ora,telecamera,targa,paese,tipo = line[:-1].split(';') # line[:-1] per togliere il CR
+			ora,null1 = ora.split('.')
+			null2,verso,pos = telecamera.split('.') # verso= Uscita_autobotti,Ingresso_autobotti - pos= Retro,Avanti
+			telecamera,null3 = verso.split('_')
+			#telecamera = telecamera+'_'+pos
+			data = datetime.strptime(data, "%d/%m/%Y")
+			data = data.strftime('%d/%m/%y')
+			tipo = tipo.replace('\r','')
+
+
+			#if data.strip() == data_scelta_inizio_p and pos == 'Avanti':
+			if date_inrange(data.strip(),data_scelta_inizio_p,data_scelta_fine_p):	
+			#if data.strip() == data_scelta_inizio_p:
+				diz_tmp = {'targa':'','tipo':'','data':'','ingresso':'','uscita':''}
+				diz_tmp['targa'] = targa
+				diz_tmp['tipo'] = tipo
+				diz_tmp['data'] = data.strip()
+				diz_tmp[telecamera.lower()] = ora.strip()     
+
+				tmp_logs.append(diz_tmp)
+
+	#logs = tools.filtra_targa(logs)
+	tmp_logs = filtra_tele(tmp_logs)
+
+	tmp_logs = sorted(tmp_logs, key=itemgetter(sort_fields[0],sort_fields[1])) # sort dictionary by fields: data,targa,ora
+	#tmp_logs = sorted(tmp_logs, key=itemgetter('data','ingresso')) # sort dictionary by fields: data,targa,ora
+
+	#print 'SONO IN CARICA TELE'
+	#for tmp in tmp_logs:
+	#	print tmp
+
+	return tmp_logs
+	
+
+def filtra_peso(lines):
+    logs = []
+    for line in lines:
+      #print data,ingresso,uscita,ordine,motrice,rimorchio,autista		
+      diz_tmp = {'data':'','ingresso':'','uscita':'','ordine':'','motrice':'','rimorchio':'','autista':'','netto':''}
+      ris,indice = cerca_diz(logs,'ordine',line['ordine'])
+
+      if line['netto'] <> '':
+          netto = str(float(line['netto'])/1000)
+      else:
+          netto = ''
+ 
+      if ris == {}:
+        diz_tmp['data'] = line['data']
+        diz_tmp['ordine'] = line['ordine']
+        diz_tmp['ingresso'] = line['ingresso']
+        diz_tmp['uscita'] = line['uscita']
+        diz_tmp['motrice'] = line['motrice']
+        diz_tmp['rimorchio'] = line['rimorchio']
+        diz_tmp['autista'] = line['autista']
+        diz_tmp['peso'] = netto
+
+        logs.append(diz_tmp)
+      else:
+        if logs[indice-1]['ingresso'] == '': logs[indice-1]['ingresso'] = line['ingresso']
+        if logs[indice-1]['uscita'] == '': logs[indice-1]['uscita'] = line['uscita']
+        logs[indice-1]['netto'] = netto
+    #for log in logs:
+    #  print log
+    return logs
+
+
+
+def filtra_tele(lines):
+    logs = []
+    for line in lines:
+      diz_tmp = {'targa':'','tipo':'','data':'','ingresso':'','uscita':''}
+      ris,indice = cerca_diz(logs,'targa',line['targa'])
+
+      if ris <> {}:
+        if line['ingresso'] <> '':
+          verso = 'ingresso'       
+        elif line['uscita'] <> '':
+          verso = 'uscita'
+
+        t = datetime.strptime(line[verso],'%H:%M:%S')
+
+        delta_t = timedelta(minutes=1)
+        t_end = t + delta_t
+        #print 'TIME_IN_RANGE',ris['targa'],line['ora'],ris[line['telecamera']],t_end.strftime('%H:%M:%S')
+        if not time_inrange(line[verso],ris[verso],t_end.strftime('%H:%M:%S')):
+          diz_tmp['targa'] = line['targa']
+          diz_tmp['tipo'] = line['tipo']
+          diz_tmp['data'] = line['data']
+          diz_tmp[verso] = line[verso]        
+          logs.append(diz_tmp)
+      else:
+        logs.append(line)
+ 
+
+    return logs
+
+def filtra_tele2(lines):
+    logs = []
+
+    for line in lines:
+      #print 'LINE TELE',line['targa'],line['tipo'],line['ingresso'],line['uscita']
+      diz_tmp = {'targa':'','tipo':'','data':'','ingresso':'','uscita':''}
+      ris,indice = cerca_diz(logs,'targa',line['targa'])
+      if ris <> {}:
+        #print 'RIS',ris['targa'],ris['tipo'],ris['ingresso'],ris['uscita']
+        if ris['ingresso'] == '' and line['ingresso'] <> '':
+          logs[indice-1]['ingresso'] = line['ingresso']        
+        if ris['uscita'] == '' and line['uscita'] <> '':
+          logs[indice-1]['uscita'] = line['uscita']			
+      else:
+        #print 'LIN',line['targa'],line['tipo'],line['ingresso'],line['uscita']
+        logs.append(line)
+ 
+
+    return logs
+
+
+def filtra_notele(logs,logs_non_pesati):
+	logs_match = []
+	logs_nomatch = []	
+	for i in range(len(logs)):
+		if (logs[i]['Ingresso_TELE'] <> '' and logs[i]['Uscita_TELE'] <> ''):
+			logs_match.append(logs[i])
+		elif (logs[i]['Uscita_TELE'] == '' and logs[i]['Uscita_PESO'] == ''):
+			logs[i]['tipo'] = 'IN PESATA'
+			#logs_nomatch.append(logs[i])	 
+		elif (logs[i]['Uscita_TELE'] == '' and logs[i]['Uscita_PESO'] <> ''):
+			logs[i]['tipo'] = 'ERRORE'
+			logs_nomatch.append(logs[i])
+		else:
+	 		logs[i]['tipo'] = ''
+			logs_nomatch.append(logs[i])
+
+	# filtro i NON PESATI con intervallo
+	#print 'LEN NON PESATI PRIMA',len(logs_non_pesati)
+	logs_non_pesati = filtro_non_pesati(logs,logs_non_pesati)
+	#print 'LEN NON PESATI DOPO',len(logs_non_pesati)
+
+	for log in logs_non_pesati:
+		log['tipo'] = 'NON PESATI'
+		logs_nomatch.append(log)
+
+	return logs_match,logs_nomatch
+
+
+def filtro_non_pesati(logs_match,logs_non_pesati):
+	new_logs_non_pesati = []
+	intervallo = 2
+	id_rimuovi_non_pesati = []
+	for log_match in logs_match:
+		for i in range(len(logs_non_pesati)):	
+			for label in ['Ingresso_TELE','Uscita_TELE']:
+
+				if log_match[label] <> '': 		
+					t = datetime.strptime(log_match[label],'%H:%M:%S')
+					t_start = t - timedelta(minutes=intervallo)
+					t_end = t + timedelta(minutes=intervallo)				
+					ris = time_inrange(logs_non_pesati[i][label],t_start.strftime('%H:%M:%S'),t_end.strftime('%H:%M:%S'))
+					if ris == True:
+						if i not in id_rimuovi_non_pesati:
+							id_rimuovi_non_pesati.append(i)
+				
+
+	for i in range(len(logs_non_pesati)):
+		if i not in id_rimuovi_non_pesati:
+			new_logs_non_pesati.append(logs_non_pesati[i])
+
+	return new_logs_non_pesati
+
+def filtra_errori(list_targhe,logs_nomatch):
+
+    for i in range(len(logs_nomatch)):
+      for targa in list_targhe:
+        ris = confronta_targa(targa,logs_nomatch[i]['targa'])
+        #ris,indice = cerca_diz(logs_nomatch,'targa',targa)
+        #ris = cerca_targa_simile(logs_nomatch,'targa',targa)
+        if ris == {}:
+          del logs_nomatch[i]
+
+    return logs_nomatch
+
+def filtra_targa(lines):
+    diz_targhe = []
+    for line in lines:
+      #print line
+      diz_tmp = {'targa':'','data':'','telecamera':[],'ora':[]}
+      ris = cerca_diz(diz_targhe,'targa',line['targa'])
+      if ris == {}:
+        diz_tmp['targa'] = line['targa']
+        diz_tmp['data'] = line['data']
+        diz_tmp['telecamera'].append(line['telecamera'])
+        diz_tmp['ora'].append(line['ora'])
+        diz_targhe.append(diz_tmp)
+      else:
+        if line['telecamera'] not in ris['telecamera']: 
+          ris['telecamera'].append(line['telecamera'])
+        if line['ora'] not in ris['ora']: 
+          ris['ora'].append(line['ora'])
+    return diz_targhe
+
+def make_timestamp(data,ora):
+	y,m,d = data.split('-')
+	ore,minuti = ora.split(':')
+	return datetime(int(y), int(m), int(d),int(ore),int(minuti))
+
+
+def date_inrange(dt,dt_start,dt_end):
+	ris = False
+	if dt <> '' and dt_start <> '' and dt_end <> '':
+		t = datetime.strptime(dt,'%d/%m/%y')
+		s = datetime.strptime(dt_start,'%d/%m/%y')
+		e = datetime.strptime(dt_end,'%d/%m/%y')
+		if (s <= t <= e):
+			ris = True
+	return ris
+
+def time_diff(t1,t2,FMT='%H:%M:%S'):
+	return datetime.strptime(t1,FMT) - datetime.strptime(t2,FMT)
+
+def time_inrange(time,start,end):
+	ris = False
+	if time <> '' and start <> '' and end <> '':
+		t = datetime.strptime(time,'%H:%M:%S')
+		s = datetime.strptime(start,'%H:%M:%S')
+		e = datetime.strptime(end,'%H:%M:%S')
+		if (s < t < e):
+			ris = True
+	return ris
+
+if __name__ == '__main__':
+  
+  #mtime = modification_date('//'+'10.0.0.17'+os.sep+'pishare','carplates.txt')
+  #print 'MTIME',mtime
+  targa_a = 'DK729XA'
+  targa_b = 'DX729XA'
+  ris = confronta_targa(targa_a,targa_b)
+  print targa_a,targa_b,ris
+
+  """
+  path = os.path.abspath(os.path.dirname(__file__))
+  filename='mezzi.txt'
+  f_input = open(path+os.sep+filename, 'rb')
+  lines = f_input.readlines()
+  f_input.close()
+  for line in lines:
+    print line
+  """
+

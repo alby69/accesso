@@ -1,0 +1,34 @@
+{% extends "layout.html" %}
+
+{% block body %}
+	<meta http-equiv="refresh" content="60"/>
+		<div class="text-center">
+			<span class="badge">{{ filtri[0].data_p }} - {{ filtri[0].ora_p }} - Filtro: {{ filtri[0].data_scelta_p }}</span><br>
+
+		{% if logs %}
+
+			<table class="table table-striped">
+			    <thead>
+			    	<tr>
+						<th class="col-sm-1">Targa</th>
+						<th class="col-sm-1">Tipo</th>
+						<th class="col-sm-1">Ingresso</th>
+						<th class="col-sm-1">Uscita</th>
+      				</tr>
+    			</thead>
+    			<tbody>
+				{% for log in logs %}
+      				<tr>
+						<td><b>{{ log.targa }}</b></td>
+						<td>{{ log.tipo }}</td>
+						<td>{{ log.Ingresso }}</td>
+						<td>{{ log.Uscita }}</td>
+      				</tr>
+				{% endfor %}
+			    </tbody>
+  			</table>
+	
+		{% endif %}
+		</div>
+{% endblock %}
+

@@ -1,0 +1,23 @@
+{% extends "layout.html" %}
+{% block body %}
+	<h2>Aggiungi Utente</h2>
+	{% if error %}
+		<p class=error><strong>Errore:</strong> {{ error }}
+	{% endif %}
+	<form action="{{ url_for('add_utente') }}" method=post class=add-utente>
+		<dl>
+			<dt>Cognome:
+			<dd><input type=text size=30 name=cognome>
+			<dt>Nome:
+			<dd><input type=text size=30 name=nome>
+			<dt>Badge:
+			<dd><input type=text size=30 name=badge>
+			<dt>Emergenza:
+			<dd><input type=text size=30 name=emergenza>
+			<dd><input type=submit value=Inserisci>
+		</dl>
+	</form>
+{% endblock %}
+
+		
+

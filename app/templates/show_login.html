@@ -1,0 +1,20 @@
+{% extends "layout.html" %}
+
+{% block body %}
+	<meta http-equiv="refresh" content="60"/>
+		<div class="text-center">
+      		<h3>Autenticazione</h3>
+      		<br>
+      		<form action="{{ url_for('login') }}" method="post">
+        		<input type="text" placeholder="Username" name="username" value="{{request.form.username }}">
+				<input type="password" placeholder="Password" name="password" value="{{request.form.password }}">
+		        <input class="btn btn-default" type="submit" value="Login">
+      		</form>
+			<br>
+<!--			{% if error %}
+        		<p class="error"><strong>Errore:</strong> {{ error }}
+      		{% endif %}
+-->
+    	</div>
+{% endblock %}
+

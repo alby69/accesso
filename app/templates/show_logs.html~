@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+
+{% block body %}
+	<meta http-equiv="refresh" content="60"/>
+		<div class="text-center">
+			<span class="badge">{{ filtri[0].data_p }} - {{ filtri[0].ora_p }} - Filtro:  Da {{ filtri[0].data_scelta_inizio_p }} - A {{ filtri[0].data_scelta_fine_p }}</span><br>
+
+		{% if logs %}
+			<table class="table table-striped text-center">
+			    <thead>
+			    	<tr>
+						{% for campo in campi %}
+							<!--<th class="col-sm-1 text-center"><button type="button" class="btn btn-default btn-md "><b>{{ campo|capitalize }}</b></button></th>-->
+							<th class="col-sm-1 text-center">{{ campo|capitalize }}</th>
+						{% endfor %}
+      				</tr>
+    			</thead>
+    			<tbody>
+				{% for log in logs %}
+      				<tr>
+						{% for campo in campi %}
+							<td>{{ log[campo] }}</th>
+						{% endfor %}
+      				</tr>
+				{% endfor %}
+			    </tbody>
+  			</table>
+		{% endif %}
+		</div>
+{% endblock %}
+

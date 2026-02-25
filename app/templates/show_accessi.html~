@@ -1,0 +1,55 @@
+{% extends "layout.html" %}
+
+{% block body %}
+	<meta http-equiv="refresh" content="10"/>
+	{% if session.logged_in %}
+		{% for filtro in filtri %}
+			<b>{{ filtro.sede_p }}</b> Data: {{ filtro.data_p }} - Ora: {{ filtro.ora_p }}<br>
+		{% endfor %}
+
+		{% if logs %}		
+			<hr>
+			<ul class=utenti>
+			<table border='1' cellpadding='2' align='center'>
+			<tr>
+				<th>Sede</th>
+				<th>Badge</th>
+				<th>Utente</th>
+				<th>Emergenza</th>
+			</tr>
+			{% for log in logs %}
+				<tr>
+					<td>{{ log.sede }}</td>
+					<td>{{ log.utente.badge }}</td>
+					<td>{{ log.utente.surname }}_{{ log.utente.name }}</td>
+					{%if log.utente.role == None %}
+						<td>-</td>
+					{% else %}
+						<td>{{ log.utente.role }}</td>					
+					{% endif %}
+				</tr>
+			{% endfor %}
+			</table>
+			</ul>
+			<i>Sono presenti <b>{{ logs|length }}</b> persone</i><br>
+			<hr>
+
+			<small>
+			Legenda:<br>
+			<b>CE</b> - Coordinatore dell'emergenza<br>
+			<b>CU</b> - Coordinatore ufficio - intervento di tipo B<br>
+			<b>PE</b> - Presidio entrate - intervento di tipo B<br>
+			<b>TX</b> - Comunicazioni esterne - intervento di tipo B<br>
+			</small>
+		{% else %}
+			<i>Non sono presenti persone</i><br>
+		{% endif %}
+
+	{% else %}
+		Non sei autorizzato
+	{% endif %}
+
+
+
+{% endblock %}
+

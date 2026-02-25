@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=accesso
+Type=Application
+Exec=/home/pi/accesso/run.sh
+Terminal=false
+

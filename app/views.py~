@@ -1,0 +1,388 @@
+from flask import Flask, request, session, g, redirect, url_for, abort, render_template, flash, jsonify
+from flask_wtf import Form
+from wtforms.fields.html5 import DateField
+from app import app, db
+from flask.ext.bootstrap import Bootstrap
+from flask.ext.mail import Mail, Message
+from datetime import datetime,timedelta
+from werkzeug import secure_filename
+from models import Log
+import os, time,sys
+import smbclient
+import tools
+from operator import itemgetter
+from prettytable import PrettyTable
+
+reload(sys)  
+sys.setdefaultencoding('utf8')
+
+mail = Mail(app)
+bootstrap = Bootstrap(app)
+
+path_app = os.path.abspath(os.path.dirname(__file__))
+
+smb = smbclient.SambaClient(server=app.config['SERVER'], share=app.config['SHARE'], domain=app.config['DOMAIN'],
+                            username=app.config['USERNAME'], password=app.config['PASSWORD'])
+
+
+#print smb.exists('mezzi.txt')
+#path_dati = app.config['PATH_DATI']
+oggi = datetime.now()
+
+
+
+@app.before_first_request
+def before_first_request():
+	g.db = tools.connect_db()
+    session.permanent = True
+    app.permanent_session_lifetime = datetime.timedelta(minutes=60)
+    session.modified = True
+	setup_session()
+
+#@app.before_request
+#def before_request():
+	
+
+
+@app.teardown_request
+def teardown_request(exception):
+	db = getattr(g, 'db', None)
+	if db is not None:
+		db.close()
+
+def check_file(tipo_f,filtri):
+	flag_agg = False
+	f_name = app.config['FILE_'+tipo_f]
+	if filtri[0]['data_scelta_inizio_p'] == '': filtri[0]['data_scelta_inizio_p'] = filtri[0]['data_p']
+	#if 'logs' not in locals(): logs = []
+	#print smb.path
+	if smb.exists(f_name):
+		
+		mtime = smb.info(f_name)['change_time']
+
+		if not session.has_key(tipo_f+'_'+'MTIME'):
+			session[tipo_f+'_'+'MTIME'] = ''
+
+		flag_agg = session[tipo_f+'_'+'MTIME'] <> mtime
+		#print 'INFO FILE',smb.info(f_name)
+
+		"""
+		print 'TIPO',tipo_f
+		print 'MTIME',mtime
+		print 'AGG',flag_agg
+		print 'SESSION MTIME PRIMA',tipo_f+'_'+'MTIME',session[tipo_f+'_'+'MTIME']
+		print 'DATA_P',filtri[0]['data_p']
+		print 'DATA_SCELTA',filtri[0]['data_scelta_inizio_p']
+		print 'SESSIONE', str(session[tipo_f+'_'+'LOGS'] == [])
+		"""
+
+
+
+		if flag_agg or filtri[0]['data_p'] <> filtri[0]['data_scelta_inizio_p'] or session[tipo_f+'_'+'LOGS'] == []:
+		#if filtri[0]['data_p'] <> filtri[0]['data_scelta_inizio_p'] or session[tipo_f+'_'+'LOGS'] == []:
+			session.pop(tipo_f+'_'+'MTIME', None)
+			session[tipo_f+'_'+'MTIME'] = mtime
+			#print 'SESSION MTIME DOPO',tipo_f+'_'+'MTIME',session[tipo_f+'_'+'MTIME']
+
+			# controlla se ci sono record per la data scelta
+			# logs = tools.check_db(tipo_f,filtri)
+			filtri[0]['tipo_f'] = tipo_f
+			#logs = select_logs_db(filtri)
+			#if logs == []:
+
+			t0 = time.time() # start timer
+
+			f_input = smb.open(f_name, 'rb')
+			lines = f_input.readlines()
+			f_input.close()
+
+			t1 = time.time() # end timer
+			print 'TEMPO LETTURA FILE',f_name,str(t1-t0)
+			
+			#print tipo_f,len(lines)
+
+			if tipo_f == 'MEZZI': logs = tools.carica_mezzi(filtri,lines)
+			elif tipo_f == 'PESO': logs = tools.carica_peso(filtri,lines)
+			elif tipo_f == 'TELE': logs = tools.carica_tele(filtri,lines)
+			elif tipo_f == 'BADGE': logs = tools.carica_badge(filtri,lines)
+				
+			session[tipo_f+'_'+'LOGS'] = logs
+
+			#logs = tools.convert_to_logs_db(tipo_f,logs) #converte i record nel formato logs
+			#tools.update_logs_db(logs)
+				
+		else:
+			#logs = tools.convert_from_logs_db(tipo_f,logs) #converte i record dal formato logs
+			#print 'PRESO DA LOGS',tipo_f
+			logs = session[tipo_f+'_'+'LOGS']
+	else:
+		logs = []
+	return logs
+
+def setup_session():
+	keys = ['MEZZI_MTIME','TELE_MTIME','PESO_MTIME','BADGE_MTIME','FILTRO_DATA_INIZIO','FILTRO_DATA_FINE','BADGE_LOGS','MEZZI_LOGS','TELE_LOGS','PESO_LOGS']
+
+	#if not session.has_key('LOGGED_IN'):
+	session['LOGGED_IN'] = False
+
+	for k in keys:
+		if not session.has_key(k):
+			session[k] = ''
+
+def setup_filtri(data_p):
+	if not session.has_key('FILTRO_DATA_INIZIO'):
+		session['FILTRO_DATA_INIZIO'] = ''
+		data_scelta_inizio_p = data_p
+
+	if session.has_key('FILTRO_DATA_INIZIO'):
+		if session['FILTRO_DATA_INIZIO'] <> '':
+			data_scelta_inizio_p = session['FILTRO_DATA_INIZIO']
+		else:
+			data_scelta_inizio_p = data_p
+
+
+	if not session.has_key('FILTRO_DATA_FINE'):
+		session['FILTRO_DATA_FINE'] = ''
+		data_scelta_fine_p = data_p
+
+	if session.has_key('FILTRO_DATA_FINE'):
+		if session['FILTRO_DATA_FINE'] <> '':
+			data_scelta_fine_p = session['FILTRO_DATA_FINE']
+		else:
+			data_scelta_fine_p = data_p
+
+	filtri = tools.filtro_data(data_p,data_scelta_inizio_p,data_scelta_fine_p)
+	return filtri
+
+def setup_flash(f_name,logs,msg=''):
+	# imposta i messaggi in flash
+	if f_name == 'MEZZI':
+		if logs == []:
+			flash("Non sono presenti autisti")
+		else:
+			flash("Presenti"+" "+str(len(logs))+" "+"autisti")
+
+	elif f_name == 'BADGE':
+		msg_head = "** BADGE **"+" "
+		if logs == []:
+			flash(msg_head+"Nessun badge da rilevare")
+		else:
+			flash(msg_head+str(len(logs))+" "+"letture badge rilevate")
+	
+	elif f_name == 'PESO':
+		msg_head = "** PESATE **"+" "
+		if logs == []:
+			flash(msg_head+"Nessun automezzo da pesare")
+		else:
+			peso = 0.0
+			for log in logs:
+				if log['netto'] <> '':
+					peso += float(log['netto'])
+				
+			flash(msg_head+str(len(logs))+" "+"pesate"+" - "+str(peso)+" "+"Ton")
+
+	elif f_name == 'TELE':
+		msg_head = "** TELECAMERE **"+" "
+		if logs == []:
+			flash(msg_head+"Nessun automezzo da rilevare")
+		else:
+			flash(msg_head+str(len(logs))+" "+"targhe rilevate")
+
+	elif f_name == 'NOMATCH':
+		msg_head = "** ERRORI **"+" "
+		if logs == []:
+			flash(msg_head+"Nessun errore")
+		else:
+			flash(msg_head+str(len(logs))+" "+"errori")
+
+	elif f_name == 'MATCH':
+		msg_head = "** MATCH **"+" "
+		if logs == []:
+			flash(msg_head+"Nessun match")
+		else:
+			flash(msg_head+str(len(logs))+" "+"match"+" "+msg)
+
+class ExampleForm(Form):
+    dt_begin = DateField('DatePicker', format='%Y-%m-%d')
+    dt_end = DateField('DatePicker', format='%Y-%m-%d')
+
+@app.route('/data', methods=['POST','GET'])
+def show_data():
+
+	#error = None
+	#if request.method == 'POST':
+	#	print request.form['data_filtro']
+	
+	form = ExampleForm()
+	#form = request.form
+
+	if form.validate_on_submit():
+		session['FILTRO_DATA_INIZIO'] = form.dt_begin.data.strftime('%d/%m/%y')
+		session['FILTRO_DATA_FINE'] = form.dt_end.data.strftime('%d/%m/%y')
+		if session['FILTRO_DATA_FINE'] == '': session['FILTRO_DATA_FINE'] = session['FILTRO_DATA_INIZIO']
+	else:
+		session['FILTRO_DATA_INIZIO'] = ''
+		session['FILTRO_DATA_FINE'] = ''
+	return render_template('show_data.html', form=form)
+	#return render_template('show_data.html',error=error)
+
+
+@app.route("/mail")
+def index(data_p=oggi.strftime("%d/%m/%y")):
+	if session['FILTRO_DATA_INIZIO'] <> '':
+		data_scelta_inizio_p = session['FILTRO_DATA_INIZIO']
+	else:
+		data_scelta_inizio_p = data_p
+
+	filtri = tools.filtro_data(data_p,data_scelta_inizio_p)
+
+	msg = Message(
+           app.config['MAIL_OBJECT'],
+	       sender=app.config['MAIL_SENDER'],
+	       recipients= [app.config['MAIL_TO']])
+	msg.body = app.config['MAIL_TEXT']
+
+	logs_peso = check_file('PESO',filtri)
+	logs_tele = check_file('TELE',filtri)	
+	logs_match,logs_nomatch = tools.carica_match(logs_tele,logs_peso)
+	
+	if logs_nomatch <> []:	
+		#campi = logs_nomatch[0].keys()
+		#campi.sort()
+		campi = ["data","ordine","motrice","rimorchio","Ingresso_TELE","Ingresso_PESO","Uscita_TELE","Uscita_PESO","tipo"]
+		table = tools.dict_to_table(campi,logs_nomatch)
+		msg.html = table
+		#msg.body += os.linesep+ table
+		#print dir(msg)
+
+		"""
+		campi = ["data","ordine","motrice","rimorchio","Ingresso_TELE","Ingresso_PESO","Uscita_TELE","Uscita_PESO","tipo"]
+
+		table = PrettyTable(campi)
+		for log in logs_nomatch:
+			tmp_list = []
+			for k in campi:
+				tmp_list.append(log[k])
+	   		table.add_row(tmp_list)
+		#print table
+
+		msg.body += os.linesep+str(table)
+		"""
+
+		#with app.open_resource(path_nomatch) as fp:
+		#msg.attach(app.config['NOMATCH'], "txt/csv", fp.read())
+
+		
+
+		#return render_template('index.html')
+		mail.send(msg)
+		ris = "Email Inviata"
+		
+	else:
+		ris = "Nessun Errore Rilevato - email NON INVIATA"
+	
+	flash(ris) 
+	return ris
+	
+
+@app.route('/')
+def show_home():
+	filtri = tools.filtro_data()
+	#print 'SESSION',session.keys()
+	resp = render_template('layout.html', logs=[], filtri=filtri)
+	return resp
+
+
+# route for handling the login page logic
+@app.route('/login', methods=['GET', 'POST'])
+def login():
+	ok_log = False
+	if request.method == 'POST':
+		if (request.form['username'] == app.config['USERNAME'] and request.form['password'] == app.config['PASSWORD']): ok_log = True
+		elif (request.form['username'] == app.config['USERNAME_2'] and request.form['password'] == app.config['PASSWORD_2']): ok_log = True
+		elif (request.form['username'] == app.config['USERNAME_3'] and request.form['password'] == app.config['PASSWORD_3']): ok_log = True
+
+		if ok_log:	
+			session['LOGGED_IN'] = True
+			flash('Accesso eseguito...')
+			#time.sleep(1)
+			return redirect(url_for('show_home'))
+		else:
+			flash('Credenziali non corrette. Riprova.')
+
+	return render_template('show_login.html')
+
+@app.route('/logout')
+def logout():
+	#session.pop('LOGGED_IN',None)
+	session['LOGGED_IN'] = False
+	flash('Ti sei scollegato.Arrivederci!')
+	return redirect(url_for('show_home'))
+
+@app.route('/mezzi')
+def show_mezzi():
+	filtri = tools.filtro_data()
+	#print 'SESSION MEZZI',session.keys()
+	logs = check_file('MEZZI',filtri)
+	setup_flash('MEZZI',logs)
+	resp = render_template('show_mezzi.html', logs=logs, filtri=filtri)
+	return resp
+
+
+#@app.route('/logs')
+@app.route('/logs/<tipo_p>')
+def show_logs(data_p=oggi.strftime("%d/%m/%y"),tipo_p=""):
+	if session['LOGGED_IN'] == False:
+		return redirect(url_for('login'))
+
+	filtri = setup_filtri(data_p)
+	msg = ''
+	campi = []
+	f_template = 'show_logs.html'
+
+	if tipo_p == 'peso':
+		logs = check_file(tipo_p.upper(),filtri)
+		campi = ['data','ordine','motrice','rimorchio','ingresso','uscita','netto']
+
+	elif tipo_p == 'badge':
+		logs = check_file(tipo_p.upper(),filtri)
+		campi = ['data','ora','nome','cognome','tipo','varco','codice']
+
+	elif tipo_p == 'tele':
+		logs = check_file(tipo_p.upper(),filtri)
+		campi = ['data','targa','tipo','ingresso','uscita']
+
+	elif tipo_p == 'match':
+		t0 = time.time()
+		logs_peso = check_file('PESO',filtri)
+		logs_tele = check_file('TELE',filtri)
+
+		t1 = time.time()
+		#print 'TIME MATCH',str(t1-t0)
+	
+		logs_match,logs_nomatch = tools.carica_match(logs_tele,logs_peso)
+		campi = ['data','ordine','motrice','rimorchio','Ingresso_TELE','Ingresso_PESO','Uscita_TELE','Uscita_PESO']
+
+		if len(logs_match) == len(logs_peso):
+			msg = "OK"
+		else:
+			msg = "("+str(len(logs_peso))+") "+"ERRORE"
+		logs = logs_match
+
+	elif tipo_p == 'nomatch':
+		logs_peso = check_file('PESO',filtri)
+		logs_tele = check_file('TELE',filtri)	
+		logs_match,logs_nomatch = tools.carica_match(logs_tele,logs_peso)
+		logs = logs_nomatch
+		campi = ['data','ordine','motrice','rimorchio','Ingresso_TELE','Ingresso_PESO','Uscita_TELE','Uscita_PESO','tipo']
+	
+	setup_flash(tipo_p.upper(),logs,msg)
+	resp = render_template(f_template, logs=logs, campi=campi, filtri=filtri)
+
+	return resp
+
+
+
+if __name__ == '__main__':
+
+	app.run(host='10.0.0.15')

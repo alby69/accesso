@@ -1,0 +1,137 @@
+Se non presente installare virtualenv:
+  sudo apt-get install python-virtualenv
+
+Portarsi nella directory dell'app e scrivere:
+virtualenv -p python3 venv
+#virtualenv venv
+
+Questo crea la cartella venv con l'ambiente dentro
+
+Per attivare si scrive:
+  source venv/bin/activate
+
+Per scollegarsi si scrive:
+  deactivate
+
+Per installare tutte le app:
+
+1) Run pip freeze > requirements.txt on the remote machine
+2) Copy that requirements.txt file to your local machine
+3) In your local virtual environment, run pip install -r requirements.txt
+
+NEL RASPBERRY
+
+Per avviare il file run.sh (che monta la cartella del Raspberry2 10.0.0.17 in /home/pi/share_pi)
+
+1) chmod +x /path-sh/run.sh
+2) sudo cp /path-sh/run.sh /etc/init.d/run.sh
+3) sudo update-rc.d /etc/init.d/run.sh defaults
+
+Se da errore tipo Missing LSB tags and override... fottiamocene ;-))
+
+Per altre app usare:
+
+script per lanciare all'avvio il programma: /home/pi/.config/autostart/flask.desktop
+
+script per lanciare all'avvio chromium: /home/pi/.config/autostart/chromium.desktop
+
+modificare il path: 10.0.0.17:5000/mezzi per la pagina iniziale
+
+
+NEL QNAP
+
+
+
+1) Install python
+	Install from QNAP App center.
+	Login your NAS Web UI.
+	Open App center.
+	Type python in the search field, and enter.
+	Install it.
+
+2) ssh login your NAS
+	connession ssh: ssh -l admin 10.0.0.11
+
+	Check your python path
+	# ls -l /usr/bin/python 
+	lrwxrwxrwx    1 admin    administ        39 Aug 11 21:58 /usr/bin/python -> /share/HDA_DATA/.qpkg/Python/bin/python
+
+3) Creare la cartella per l'app e copiare i file eccetto l'ambiente venv
+
+4) Install virtualenv nella cartella dell'app
+
+	virtualenv-X.X
+
+	$ curl -O https://pypi.python.org/packages/source/v/virtualenv/virtualenv-X.X.tar.gz
+	$ tar xvfz virtualenv-X.X.tar.gz
+	$ cd virtualenv-X.X
+	$ python setup.py install
+
+4.1) Install virtualenv globale al QNAP
+	# pip install virtualenv
+	Add symbolic links at /usr/bin
+	#vim /share/HDA_DATA/.qpkg/Python/python.sh
+	Insert following two statements in "#create symbolic links" section
+	/bin/ln -sf ${QPKG_BASE}/.qpkg/Python/bin/virtualenv /usr/bin/virtualenv
+	/bin/ln -sf ${QPKG_BASE}/.qpkg/Python/bin/virtualenv-2.7 /usr/bin/virtualenv-2.7
+	# /share/HDA_DATA/.qpkg/Python/python.sh restart
+
+
+5) Install pip nella cartella app
+	#curl -O https://pypi.python.org/packages/source/p/pip/pip-1.2.1.tar.gz -k
+	#tar xf pip-1.2.1.tar.gz
+	#cd pip-1.2.1
+	#python setup.py install
+
+6) Install setuptools
+	#wget https://pypi.python.org/packages/source/s/setuptools/setuptools-1.0.tar.gz --no-check-certificate
+	#tar xf setuptools-1.0.tar.gz
+	#cd setuptools-1.0
+	#python setup.py build
+	#python setup.py install
+
+7) Add symbolic links at /usr/bin
+	#vim /share/HDA_DATA/.qpkg/Python/python.sh
+	Insert following two statements in "#create symbolic links" section
+	/bin/ln -sf ${QPKG_BASE}/.qpkg/Python/bin/pip /usr/bin/pip
+	/bin/ln -sf ${QPKG_BASE}/.qpkg/Python/bin/pip-2.7 /usr/bin/pip-2.7
+	# /share/HDA_DATA/.qpkg/Python/python.sh restart
+
+
+8) Create your ENV at NAS
+	# virtualenv pyenv
+	# source pyenv/bin/activate
+
+SEMPRE PER QNAP: Lanciare script all'avvio
+
+QPKG-based method
+
+Log into your QNAP device using SSH or Telnet, for instance by using Putty
+
+Edit QPKG config file:
+# vi /etc/config/qpkg.conf
+Declare a new dummy package by adding something like that in this file, but take care about the order. e.g. if you would like to start a service from a optware package, be sure optware is initialized before:
+
+[autorun]
+Name = autorun
+Version = 0.1
+Author = neomilium
+Date = 2013-05-06
+Shell = /share/MD0_DATA/.qpkg/autorun/autorun.sh
+Install_Path = /share/MD0_DATA/.qpkg/autorun
+Enable = TRUE
+
+As you can see, Shell is the interesting variable: at boot-time, QNAP OS will launch each QPKG's Shell variable content.
+
+Note: if your NAS doesn't have /share/MD0_DATA (i.e. is a one-drive NAS), put the right directory into the Shell and Install_Path variables and adapt the following commands to your needs.
+
+Create the dummy package directory:
+# mkdir /share/MD0_DATA/.qpkg/autorun
+Create the autorun script with the contents of your choice:
+# vi /share/MD0_DATA/.qpkg/autorun/autorun.sh
+Note: don't forget "#!/bin/sh" at the beginning of script.
+
+Set the execute bit:
+# chmod +x /share/MD0_DATA/.qpkg/autorun/autorun.sh
+Reboot and enjoy!
+

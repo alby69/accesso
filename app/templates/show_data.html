@@ -1,0 +1,54 @@
+{% extends "layout.html" %}
+
+{% block body %}
+<div class="container">
+    <div class="row">
+        <div class="text-center">
+				<label>Filtra Data: </label>
+				<form action="#" method="post">
+				    <label>Da:</label> {{ form.dt_begin(class='datepicker') }}
+				    {{ form.hidden_tag() }}
+
+				    <label>A:</label> {{ form.dt_end(class='datepicker') }}
+				    {{ form.hidden_tag() }}
+
+			    	<input type="submit"/>
+				</form>
+				<br>
+
+<!--				<div id="datepicker" class="input-group date" data-date-format="dd-mm-yy">
+			    	<input class="form-control" type="text" readonly/>
+			    	<span class="input-group-addon"><i class="glyphicon glyphicon-calendar"></i></span>
+				</div>
+-->
+<!--
+			<script type=text/javascript>
+			  $(function() {
+			    $('a#calculate').bind('click', function() {
+			    $.getJSON($SCRIPT_ROOT + '/_add_numbers', {
+		        a: $('input[name="a"]').val(),
+		        b: $('input[name="b"]').val()
+		      	}, function(data) {
+		      		$("#result").text(data.result);
+		      	});
+      			return false;
+    			});
+  			});
+			</script>
+-->
+<!--
+			<script type="text/javascript">
+				$(function () {
+					$("#datepicker").datepicker({ 
+	        		autoclose: true, 
+	        		todayHighlight: true
+	  			}).datepicker('update', new Date());;
+				});
+			</script>
+-->
+		</div>
+	</div>
+</div>
+
+{% endblock %}
+

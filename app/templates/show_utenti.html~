@@ -1,0 +1,31 @@
+{% extends "layout.html" %}
+
+{% block body %}
+	<ul class=utenti>
+		<table border='1'>
+		<tr>
+			<th>Cognome</th>
+			<th>Nome</th>
+			<th>Badge</th>
+			<th>Emergenza</th>
+		</tr>
+		
+		{% for utente in utenti %}
+			<tr>
+				<td><h2>{{ utente.cognome }}</h2></td>
+				<td>{{ utente.nome }}</td>
+				<td>{{ utente.badge }}</td>
+				{%if utente.emergenza == None %}
+					<td>-</td>
+				{% else %}
+					<td>{{ utente.emergenza }}</td>					
+				{% endif %}
+			</tr>
+		{% else %}
+			<tr><em>Non ci sono utenti</em></tr>
+		{% endfor %}
+		</table>
+	</ul>
+
+{% endblock %}
+

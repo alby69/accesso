@@ -1,0 +1,3 @@
+[Desktop Entry]
+Type=Application
+Exec=chromium --noerrdialogs --kiosk --incognito 10.0.0.17:5000/mezzi/
