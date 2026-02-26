@@ -1,0 +1,19 @@
+services:
+  backend:
+    build: ./server
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./server/prisma/dev.db:/app/prisma/dev.db
+    environment:
+      - DATABASE_URL=file:/app/prisma/dev.db
+      - PORT=3001
+    restart: always
+
+  frontend:
+    build: ./client
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    restart: always
