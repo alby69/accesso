@@ -1,0 +1,50 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model PlateLog {
+  id        Int      @id @default(autoincrement())
+  timestamp DateTime
+  location  String?
+  plate     String
+  country   String?
+  type      String?
+
+  @@index([plate])
+  @@index([timestamp])
+}
+
+model WeighingLog {
+  id           Int      @id @default(autoincrement())
+  timestamp    DateTime
+  phase        String?
+  orderId      String?
+  motorPlate   String?
+  trailerPlate String?
+  driver       String?
+  weight       Float?
+
+  @@index([timestamp])
+  @@index([orderId])
+}
+
+model BadgeLog {
+  id         Int      @id @default(autoincrement())
+  timestamp  DateTime
+  firstName  String?
+  lastName   String?
+  department String?
+  reader     String?
+  cardId     String?
+}
+
+model User {
+  id       Int    @id @default(autoincrement())
+  username String @unique
+  password String
+}
